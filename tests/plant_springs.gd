@@ -88,10 +88,13 @@ func _test() -> void:
 			if step<0: continue
 			if step == rate/15-1: held.append(sprite.transform)
 			if stage.paused and sprite.transform!=held[i]: return _fail("pose advanced on pause")
-			# Factor out only the existing universal placement bounce.
+			# The planting bounce and the reaction to a neighbour both
+			# scale the sprite independently of its impact spring.
 			var settle := maxf(0.0,1.0-since/230.0)
 			var w := sin(settle*TAU)*settle
 			var shape := Vector2(sprite.scale.x/(1.0+0.09*w),sprite.scale.y/(1.0-0.13*w))
+			var gesture: Vector4 = v.get("pose", Vector4.ZERO)
+			shape /= Vector2(1.0-gesture.y*0.44, 1.0+gesture.y)
 			var impulse := (shape.x/shape.y-1.0) * (1.0 if i<5 else -1.0)
 			peaks[i]=maxf(peaks[i],impulse)
 			rebounds[i]=minf(rebounds[i],impulse)

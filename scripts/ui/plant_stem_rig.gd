@@ -16,6 +16,10 @@ var leaf_right: Bone2D
 # value controls travel: broad pea leaves are more flexible than a husk.
 const LEAF_BIND := {
 	"peashooter": Vector4(0.50, 0.92, 0.64, 1.0),
+	# The stacked rear-firing portrait has a forward muzzle at y=0.70.
+	# Start the leaf weights below its chin, on the small basal pair.
+	"peashooter_threepeater": Vector4(0.50, 0.92, 0.73, 0.85),
+	"peashooter_threepeater_split": Vector4(0.47, 0.93, 0.79, 0.78),
 	"sunflower": Vector4(0.50, 0.93, 0.71, 1.08),
 	"sunflower_twin": Vector4(0.46, 0.92, 0.64, 1.0),
 	"corn_thrower": Vector4(0.66, 0.94, 0.68, 0.68),
@@ -124,7 +128,10 @@ func _flutter(age: float) -> float:
 
 func pose_leaves(p: MintPlant, view: Dictionary, now: float, amount := 1.0) -> void:
 	if not LEAF_BIND.has(p.id): return
-	var binding: Vector4 = LEAF_BIND.get(p.art, LEAF_BIND[p.id])
+	var form := p.art
+	if form.begins_with("peashooter_threepeater"):
+		form = "peashooter_threepeater_split" if form.ends_with("_split") else "peashooter_threepeater"
+	var binding: Vector4 = LEAF_BIND.get(form, LEAF_BIND[p.id])
 	var paint: ShaderMaterial = view.pea_body
 	if binding != leaf_bind:
 		_bind_leaves(binding)

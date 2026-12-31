@@ -64,4 +64,5 @@ func _run()->void:
 			ck(is_equal_approx(world.zombies[i].life,reference.zombies[i].life),"same real survivor damage")
 		camp._close_overlay()
 	if failures==0:print("PASS actual developer 10-second button from mid-long-neck swallow and pressure, normal 60Hz save-restore reference equal")
+	await preload("res://tests/scene_cleanup.gd").finish(self, camp)
 	quit(1 if failures else 0)

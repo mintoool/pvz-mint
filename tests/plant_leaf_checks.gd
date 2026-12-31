@@ -48,8 +48,51 @@ func _run() -> void:
 		if not failed.is_empty(): break
 	for kind in travel:
 		if failed.is_empty() and travel[kind] < 0.025: failed = "coupled leaves on " + kind
+	if failed.is_empty(): failed = _check_roots(world, art)
 	art.queue_free()
 	await process_frame
 	if failed.is_empty(): print("PASS: rooted leaf pairs, tip skinning, mint silhouette and independent rotation ",travel)
 	else: printerr("FAIL: ",failed)
 	quit(int(not failed.is_empty()))
+
+func _check_roots(world: MintBattle, art) -> String:
+	# Include item plants and the developer barrier alongside every seed.
+	var kinds := world.run.catalog.plants.keys() + ["garlic", "spikeweed", MintPlant.AIR_BARRIER_KIND]
+	var plants: Array[MintPlant] = []
+	for i in kinds.size():
+		var p := world.add_plant(kinds[i], Vector2i(i % 3, i / 3))
+		p.born = -5000.0
+		if p.id == "chomper":
+			p.has_pumpkin_shell = true
+			p.shield = 100.0
+			p.shield_max = 100.0
+		plants.append(p)
+	var forms := MintPlantLaunch.PEA_PORTS.keys()
+	for tick in forms.size():
+		world.now += 95.0
+		for p in plants:
+			if p.id == "peashooter":
+				p.art = forms[tick]
+				p.last_shot = world.now - 54.0
+			if tick == 4 and p.id == "chomper": p.bonus_passives.append("double_chomper")
+		art.update_views(1.0 / 60.0)
+		for p in plants:
+			var view: Dictionary = art.peeks[p.get_instance_id()]
+			var sprite: Sprite2D = view.sprite
+			if p.id == "chomper":
+				var jaw = view.double_chomper_rig
+				if jaw.get_index() >= view.overlay.get_index(): return "leaves in front of pumpkin"
+				for leaf: Bone2D in jaw.leaves:
+					if leaf.position != leaf.rest.origin: return "sliding leaf joint"
+				continue
+			var foot := sprite.to_global(sprite.offset + Vector2(0, sprite.texture.get_height() * 0.5))
+			var origin: Vector2 = view.node.global_position
+			if p.id == "watermelon": origin.x -= 4.0 # Fixed offset of the throwing canvas.
+			if foot.distance_to(origin) > 0.01: return "sliding ground contact on " + p.id
+			if p.id == "peashooter":
+				var rig: Rig = view.stem_rig
+				for port: Vector2 in MintPlantLaunch.PEA_PORTS[p.art]:
+					if rig.skin(port) != MintPeaMotion.port(port, rig.bend, rig.split, rig.limb, rig.roll, rig.flex):
+						return "leaf moved a barrel on " + p.art
+	print("PASS: fixed soil contact on ", kinds.size(), " kinds, covered leaves and ", forms.size(), " pea forms")
+	return ""

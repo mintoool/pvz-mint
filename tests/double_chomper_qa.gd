@@ -102,10 +102,12 @@ func _test()->void:
 	for i in 2:
 		var prey:=rig.heads[i].head.get_node_or_null("Mouthful") as Sprite2D
 		ck((prey!=null and prey.visible)==(i==1),"only rear jaw shows a hand")
-		var meal: Sprite2D = rig.heads[i].meal
-		ck(meal.visible and meal.texture == rig._head_pose(i==1).texture and meal.texture.get_size() == (Vector2(725,715) if i==0 else Vector2(442,306)),"each jaw uses its own high-resolution meal")
-		ck(not rig.heads[i].upper.visible and not rig.heads[i].lower.visible,"no doubled teeth")
-	ck(rig.heads[0].meal.texture != rig.heads[1].meal.texture,"separate high-resolution plant and zombie meal textures")
+		if prey!=null:
+			ck(prey.texture is AtlasTexture and prey.texture.region==Rect2(420,176,82,110),"only hand exposed")
+		var cheek: Sprite2D = rig.heads[i].crown
+		ck(cheek.visible and cheek.texture == MintPlantCombatArt.full_head(i==1) and cheek.texture.get_size() == (Vector2(1084,795) if i==0 else Vector2(427,320)),"each jaw uses its own high-resolution meal")
+		ck(not rig.heads[i].lower.visible and not rig.heads[i].lining.visible,"no doubled teeth")
+	ck(rig.heads[0].crown.texture != rig.heads[1].crown.texture,"separate high-resolution plant and zombie meal textures")
 	copy.now=cp.ready_at
 	MintPlantActions.update(cp,copy,0)
 	rig.update_pose(cp,copy.now+0.5*copy.t.CHOMPER_SWALLOW_DURATION,copy.t.CHOMPER_SWALLOW_DURATION,null,copy.t.HIT_FLASH_DURATION,0.0)
@@ -173,6 +175,16 @@ func _test()->void:
 	if failures==0:print("PASS Double Chomper: native front/rear swallow, disjoint targeting, independent digestion/chew, shared HP and buffs, boss/winged, save/legacy, revival, purple pool")
 	quit(1 if failures else 0)
 
+# Probe just beyond the two ink seams in the 520 x 224 root painting.
+# A swing can uncover grass here even when all five pivots stay together.
+func _check_leaves(rig) -> void:
+	var pins := [Vector2(222,54), Vector2(320,49), Vector2(92,95), Vector2(442,92)]
+	for i in 4:
+		var blade: Sprite2D = rig.leaves[i+1].get_child(0)
+		var behind: Sprite2D = rig.leaves[0 if i < 2 else i-1].get_child(0)
+		var edge := blade.to_global(pins[i] - rig.HEART)
+		ck(behind.is_pixel_opaque(behind.to_local(edge)), "exposed leaf seam at " + str(pins[i]))
+
 # Sample both independent chains on the live action clock. A blink-sized test
 # at full extension would miss the one-frame pop when a jaw starts returning.
 func _test_jaws(far: bool, pressure: bool) -> void:
@@ -199,9 +211,13 @@ func _test_jaws(far: bool, pressure: bool) -> void:
 			p.ready_at = b.now
 			p.rear_chomp_ready_at = b.now + 100.0
 		rig.update_pose(p, b.now, b.t.CHOMPER_SWALLOW_DURATION, null, b.t.HIT_FLASH_DURATION, 0.0)
+		_check_leaves(rig)
 		for i in 2:
 			var h: Dictionary = rig.heads[i]
 			ck(h.neck.global_position.distance_to(initial[i]) < 0.001, "root slid")
+			ck(h.neck.position.distance_to(rig.leaves[0].position) < 1.0, "stem outside leaf heart")
+			var tip := rig.anchor("neck","top") - rig.anchor("neck","foot")
+			ck(h.neck_paint.to_global(tip).distance_to(h.neck.to_global(h.rest_head)) < 0.001, "painted stem missed hinge")
 			ck(h.upper.global_position == h.lower.global_position, "separated jaw hinge")
 			var pose := Vector2(h.lower.rotation, h.head.scale.y)
 			if frame > 0: maximum = maximum.max((pose - previous[i]).abs())

@@ -65,7 +65,8 @@ func _run()->void:
 	battle.art.update_views(.016)
 	var anchor:Vector2=record.node.position
 	var rig=record.get("double_chomper_rig")
-	if rig!=resting or rig.skeleton.get_bone_count()!=7 or rig.parts.size()!=5:return _fail("real single long-neck skeleton")
+	if rig!=resting or rig.skeleton.get_bone_count()!=10 or rig.parts.size()!=8:return _fail("real single long-neck skeleton")
+	if rig.heads[0].neck.position!=rig.leaves[0].position or absf(rig.heads[0].foot.x)>1.0:return _fail("single stem must start in the leaf heart")
 	for frame in range(1,27):
 		world.advance(1.0/60.0)
 		battle.art.update_views(1.0/60.0)
@@ -83,7 +84,7 @@ func _run()->void:
 	record=battle.art.peeks[plant.get_instance_id()]
 	rig=record.double_chomper_rig
 	anchor=record.node.position
-	if rig.skeleton.get_bone_count()!=11:return _fail("actual dual skeleton")
+	if rig.skeleton.get_bone_count()!=14:return _fail("actual dual skeleton")
 	for frame in range(1,27):
 		world.advance(1.0/60.0)
 		battle.art.update_views(1.0/60.0)

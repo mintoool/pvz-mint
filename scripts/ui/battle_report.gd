@@ -12,7 +12,7 @@ const Players := preload("res://scripts/ui/yard_players.gd")
 const BOOK := preload("res://assets/ui/homestead/journal.png")
 const FENCE := preload("res://assets/ui/homestead/fence.png")
 const WIN_BACKDROP := preload("res://assets/ui/growth/garden_at_dawn.png")
-const LOSS_BACKDROP := preload("res://assets/ui/growth/garden_after_loss.png")
+const LOSS_BACKDROP := preload("res://assets/ui/homestead/yard_loss.png")
 const STING := preload("res://assets/audio/defeat_report.wav")
 const CHIME := preload("res://assets/audio/victory_report.wav")
 const GREEN := Color("#315037")
@@ -61,8 +61,9 @@ func _ready() -> void:
 		sky = Art.picture(design,WIN_BACKDROP if won else LOSS_BACKDROP,Rect2(0,0,1000,600))
 		sky.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	if not won and not endless_mode:
-		var night := Art.layer(design)
-		night.draw.connect(_moon.bind(night))
+		# The moon and window light are painted into this scene.
+		sky.self_modulate = Color("#bec5cf")
+		Art.picture(design, preload("res://assets/combat/ground_shadow.svg"), Rect2(209, 399, 560, 55))
 	var fit := func() -> void: Art.frame(self,design,sky)
 	resized.connect(fit)
 	fit.call()
@@ -119,15 +120,6 @@ func _scene() -> void:
 func _process(delta: float) -> void:
 	age += delta
 	if age < 3.0: scene.queue_redraw()
-
-func _moon(night: Control) -> void:
-	for i in 29:
-		var at := Vector2(284 + (i*123)%302,64 + (i*217)%198)
-		night.draw_circle(at,0.8+(i%3)*0.35,Color("#f9f4c688"),true,-1,true)
-	for r in range(50,21,-3):
-		night.draw_circle(Vector2(627,64),r,Color("#eef5ff0a"),true,-1,true)
-	night.draw_circle(Vector2(627,64),21,Color("#ffedc2"),true,-1,true)
-	night.draw_circle(Vector2(636,56),19.8,Color("#394780"),true,-1,true)
 
 func _particles() -> void:
 	if age >= 2.9: return

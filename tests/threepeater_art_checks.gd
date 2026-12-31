@@ -113,6 +113,7 @@ func _run() -> void:
 		root.remove_child(view)
 		view.queue_free()
 		await process_frame
+	await preload("res://tests/scene_cleanup.gd").finish(self)
 	print("PASS: all three front upgrade looks, preview, firing lanes and counts")
 	quit()
 

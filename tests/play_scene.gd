@@ -584,6 +584,10 @@ func _loss(path: String, rich := true, intruder_id := "normal", many_badges := f
 		quit(1)
 		return
 	var end = view.get_node("Stage").get_child(0)
+	if end.sky.texture != load("res://assets/ui/homestead/yard_loss.png"):
+		printerr("FAIL: expected the moonlit yard on defeat")
+		quit(1)
+		return
 	if end.book.visible or end.retry.disabled:
 		printerr("FAIL: summary should start closed with an active retry")
 		quit(1)
@@ -673,6 +677,7 @@ func _loss(path: String, rich := true, intruder_id := "normal", many_badges := f
 			quit(1)
 			return
 		print("PASS: 空徽章战报及返回标题入口")
+		await preload("res://tests/scene_cleanup.gd").finish(self, current_scene)
 		quit(saved)
 		return
 	_click(end.retry.get_global_rect().get_center())
@@ -681,6 +686,7 @@ func _loss(path: String, rich := true, intruder_id := "normal", many_badges := f
 		quit(1)
 		return
 	print("PASS: %s 保持原身份与装备；越线后战斗冻结，跨槛后显示六项战报，再开一轮进入种子台" % intruder_id)
+	await preload("res://tests/scene_cleanup.gd").finish(self, view)
 	quit(saved)
 
 func _wait_for(condition: Callable) -> bool:

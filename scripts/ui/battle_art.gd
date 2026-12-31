@@ -445,8 +445,7 @@ func update_views(delta: float) -> void:
 			# while the ladle pivots, rather than shifting the full sprite.
 			sprite.rotation = 0.0
 			sprite.position.x = -4.0
-		if p.id in ["wallnut", "sunflower", "chomper", "starfruit", "potato_mine", "watermelon", "coffee_shroom", "squash"]:
-			sprite.position = sprite.position.rotated(sprite.rotation)
+		sprite.position = sprite.position.rotated(sprite.rotation)
 		var jump := 0.0
 		if p.id == "squash":
 			jump = _squash_pose(p, base, p_size, view)
@@ -462,6 +461,9 @@ func update_views(delta: float) -> void:
 							if str(key).begins_with("double_rim_"): view.erase(key)
 					var rig := DoubleChomper.new()
 					node.add_child(rig)
+					# Rebuilding a pair under an existing pumpkin must keep
+					# the new leaf fan behind the front of the shell.
+					node.move_child(rig, sprite.get_index() + 1)
 					rig.build(p_size,dual)
 					view["double_chomper_rig"] = rig
 					view["chomper_rig_dual"] = dual
@@ -477,8 +479,8 @@ func update_views(delta: float) -> void:
 			var brace := 1.0 - smoothstep(65.0, 245.0, remaining)
 			sprite.modulate.a = emerge
 			sprite.scale *= (0.53 + 0.47 * emerge - 0.14 * brace + 0.24 * (1.0 - smoothstep(0.0, 65.0, remaining)))
-			sprite.position.y = -sprite.texture.get_height() * sprite.scale.y * 0.5
 			sprite.rotation += sin(remaining * 0.056) * 0.09 * brace
+			sprite.position = Vector2(0.0, -sprite.texture.get_height() * sprite.scale.y * 0.5).rotated(sprite.rotation)
 		var cue: Dictionary = plant_lifecycle.active.get(p.cell, {})
 		if cue.get("kind") == "placed" and float(cue.at) == p.born:
 			var arrival := clampf(since / 95.0, 0.0, 1.0)
@@ -1031,7 +1033,7 @@ func _chomper_pose(p: MintPlant, sprite: Sprite2D, extent: Vector2) -> void:
 			tilt = 0.15 * lunge - 0.16 * draw_back
 			pulse = -0.08 * sin(clampf((elapsed - 108.0) / 117.0, 0.0, 1.0) * PI)
 	elif p.state == "digesting":
-		step = 2
+		step = MintPlantCombatArt.PLANT_MEAL if p.front_ate_plant else 2
 		var cycle := fposmod(model.now + p.cell.x * 91.0, 1110.0)
 		pulse = 0.065 * sin(clampf(cycle / 340.0, 0.0, 1.0) * TAU)
 		tilt = pulse * 0.78
@@ -1043,7 +1045,7 @@ func _chomper_pose(p: MintPlant, sprite: Sprite2D, extent: Vector2) -> void:
 	if step < 0: return
 	sprite.texture = MintPlantCombatArt.chomp_pose(step)
 	var fit := minf(extent.x / 478.0, (extent.y + 5.0) / 538.0)
-	if step == 2: fit *= MintPlantCombatArt.DIGEST_ART_SCALE
+	if step == 2 or step == MintPlantCombatArt.PLANT_MEAL: fit *= 532.0 / MintPlantCombatArt.ROOTS[step].y
 	if step == 4: fit *= MintPlantCombatArt.CLOSE_ART_SCALE
 	sprite.scale = Vector2(1.0 + pulse, 1.0 - pulse) * fit
 	if step == 4 and cue.pressure:
@@ -3547,7 +3549,9 @@ func _pumpkin(view: Dictionary, plant: MintPlant) -> void:
 	shell.split(breaking)
 
 func _plant_look(plant: MintPlant) -> String:
-	if plant.id == "chomper" and plant.has_bonus("double_chomper", model.run): return "chomper_double"
+	if plant.id == "chomper":
+		if plant.has_bonus("double_chomper", model.run): return "chomper_double"
+		if plant.front_ate_plant and plant.art == "chomper_full": return "chomper_full_plant"
 	return MintSeedLooks.portrait(plant.id, model.run) if plant.id in ["jalapeno", "wallnut", "sunflower"] else plant.art
 
 func _tall_wallnut_wear(portrait: String, wear: int) -> Texture2D:

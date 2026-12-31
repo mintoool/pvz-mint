@@ -9,7 +9,8 @@ func _leaf(texture: Texture2D) -> Vector2:
 	var size := Vector2(image.get_size())
 	var sample := Vector2(0.5,1.0)
 	for y in range(ceili(size.y*0.90),int(size.y),4):
-		for x in range(0,int(size.x),5):
+		# Outer tips flutter. Track opaque ink in the planted inner patch.
+		for x in range(ceili(size.x*0.18),floori(size.x*0.82),5):
 			if image.get_pixel(x,y).a > 0.8 and absf(x/size.x - 0.5) > absf(sample.x - 0.5):
 				sample = Vector2(x,y)/size
 	return sample
@@ -82,7 +83,7 @@ func _test() -> void:
 				tip_peak = maxf(tip_peak, (moved_tip - rest).length())
 			elif limb != Vector4.ZERO: return _fail("other stems get no local scoop motion")
 			var uv: Vector2 = leaves[i]
-			var moved := MintPeaMotion.port(uv,kick,bool(spr.material.get_shader_parameter("forked")), limb, crown) if bent else uv
+			var moved: Vector2 = v.stem_rig.skin(uv) if bent else uv
 			var size := spr.texture.get_size()
 			var shown := spr.to_global((moved-Vector2(0.5,0.5))*size)
 			var at_rest: Vector2 = v.node.to_global((uv-Vector2(0.5,1.0))*size*spr.scale)
@@ -100,13 +101,17 @@ func _test() -> void:
 				var shot := Vector4.ZERO
 				if i == 1: shot = MintPeaMotion.cup_recoil(world.now-p.last_shot)
 				if i == 2: shot = MintPeaMotion.recoil(p,world.now)
-				hits[i] = maxf(hits[i],absf(kick.z-shot.z))
+				# The shield absorbs damage but does not block the plant
+				# from reacting to an attack on its neighbour.
+				var gesture: Vector4 = v.get("pose", Vector4.ZERO)
+				var impact := kick.z + gesture.y * 0.38 - shot.z
+				hits[i] = maxf(hits[i],absf(impact))
 				if frame == 18:
 					damage.append([p.health, p.bite_hits, p.last_shot])
 					if i < 3 and (p.bite_hits != 1 or p.health != p.max_health-enemies[i].bite): return _fail("wrong hit")
 					if i == 3 and (p.bite_hits != 0 or p.health != p.max_health or p.shield >= p.shield_max): return _fail("shield should absorb")
 					if i in [1,2] and p.last_shot != world.now: return _fail("bite/launch must coincide")
-				if frame == 50 and not is_equal_approx(kick.z,shot.z): return _fail("impulse did not settle")
+				if frame == 50 and not is_zero_approx(impact): return _fail("impulse did not settle")
 		if frame < 18: gap = maxf(gap,absf(waves[0]-waves[1]))
 		await RenderingServer.frame_post_draw
 		if frame in ([14,18,19,20,24,26,32,49] if scoop else [14,20,32,49]) and root.get_texture().get_image().save_png(args[0].path_join("stem-%d.png"%frame)) != OK:

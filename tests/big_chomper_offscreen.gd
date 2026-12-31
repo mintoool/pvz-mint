@@ -91,6 +91,7 @@ func _run()->void:
 		if cue.hits.size()!=5:return _fail("each pressure event exactly five")
 	if not await _capture("10-dual-slow-chew-ten-damaged.png"):return _fail("dual pressure screenshot")
 	print("PASS native GPU real swallowed sprites in own arc (5+10) and pressure events (5+10); one action each mouth, no mere simultaneous disappearance")
+	await preload("res://tests/scene_cleanup.gd").finish(self, panel)
 	quit()
 
 func _enemy(plant:MintPlant,offset:float,kind:String)->void:

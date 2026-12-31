@@ -1,10 +1,28 @@
 extends Node2D
-## A rooted rigid-part skeleton: two leaf fans, one or two neck/head/jaw
+## A rooted rigid-part skeleton: five leaves, one or two neck/head/jaw
 ## chains. The left head uses the same right-facing paint under a mirrored
 ## neck bone, never a duplicated full plant picture.
 const FOLDER := "res://assets/combat/double_chomper_"
 const PlantSpring := preload("res://scripts/ui/plant_spring.gd")
 const NAMES := ["root", "neck", "upper", "lower"]
+# Cancel the rig's idle angles where the two portrait cutouts meet.
+const PAIR_UPPER := 0.056
+const PAIR_LOWER := 0.17
+# Trace the two ink seams on the original 520 x 224 rosette. The middle
+# leaf sits behind both side leaves. Only the two near leaves cross the stem.
+const HEART := Vector2(264, 170)
+const FRONT_EDGE := [
+	Vector2(0,130), Vector2(48,130), Vector2(68,111), Vector2(92,96),
+	Vector2(122,85), Vector2(156,81), Vector2(184,82), Vector2(209,89),
+	Vector2(231,100), Vector2(248,117), Vector2(259,138), Vector2(264,152),
+	Vector2(270,137), Vector2(281,117), Vector2(305,99), Vector2(334,88),
+	Vector2(366,82), Vector2(391,82), Vector2(423,87), Vector2(449,95),
+	Vector2(475,112), Vector2(499,128), Vector2(520,128)]
+const BACK_EDGE := [
+	Vector2(0,0), Vector2(206,0), Vector2(206,41), Vector2(225,58),
+	Vector2(245,75), Vector2(258,101), Vector2(264,123), Vector2(271,101),
+	Vector2(284,77), Vector2(306,57), Vector2(334,43), Vector2(334,0), Vector2(520,0)]
+const LEAVES := ["BackCenter", "BackLeft", "BackRight", "FrontLeft", "FrontRight"]
 static var cutouts: Dictionary = {}
 var body_hit := {}
 var skeleton: Skeleton2D
@@ -25,6 +43,46 @@ static func art(kind: String) -> Texture2D:
 	if not cutouts.has(kind): cutouts[kind] = load(FOLDER + kind + ".png") as Texture2D
 	return cutouts[kind]
 
+# Keep a narrow overlap underneath the ink so independently bending blades
+# never expose the lawn. This runs only on first use, across all plants.
+static func _separate(paint: Image, edge: Array, overlap: int) -> Image:
+	var behind := paint.duplicate() as Image
+	for i in range(1, edge.size()):
+		var a: Vector2 = edge[i-1]
+		var b: Vector2 = edge[i]
+		for x in range(int(a.x), int(b.x)):
+			var y := roundi(remap(x, a.x, b.x, a.y, b.y))
+			if y > 0:
+				paint.fill_rect(Rect2i(x, 0, 1, y), Color.TRANSPARENT)
+				y += overlap
+			behind.fill_rect(Rect2i(x, y, 1, behind.get_height() - y), Color.TRANSPARENT)
+	return behind
+
+static func _cache_leaves() -> void:
+	if cutouts.has(LEAVES[0]): return
+	var front := art("root").get_image()
+	front.convert(Image.FORMAT_RGBA8)
+	var back := _separate(front, FRONT_EDGE, 18)
+	var center := _separate(back, BACK_EDGE, 26)
+	center.fix_alpha_edges()
+	cutouts[LEAVES[0]] = ImageTexture.create_from_image(center)
+	for i in 4:
+		var layer := back if i < 2 else front
+		var left := 0 if i % 2 == 0 else int(HEART.x)
+		var right := int(HEART.x) if left == 0 else layer.get_width()
+		var piece := layer.get_region(Rect2i(left, 0, right - left, layer.get_height()))
+		piece.fix_alpha_edges()
+		cutouts[LEAVES[i+1]] = ImageTexture.create_from_image(piece)
+
+func _leaf(index: int) -> void:
+	var fit := 59.0 / art("root").get_width()
+	var hinge := (HEART - anchor("root","foot")) * fit
+	var leaf := _bone(root_bone, LEAVES[index], hinge, 19.0 if index == 0 else 29.5)
+	leaf.set_bone_angle(-PI/2 if index == 0 else (PI if index % 2 == 1 else 0.0))
+	leaves.append(leaf)
+	var pivot := Vector2(0, HEART.y) if index in [2,4] else HEART
+	_part(leaf, LEAVES[index], pivot, fit)
+
 # Part anchors are expressed in original art coordinates, then converted into
 # the same rig scale. All upper/lower jaws meet at one genuine hinge.
 static func anchor(kind: String, key: String) -> Vector2:
@@ -33,7 +91,7 @@ static func anchor(kind: String, key: String) -> Vector2:
 	# upper 552x427, lower 488x248. Both jaw pivots coincide.
 	return {
 		"root:foot":Vector2(260,214),
-		"neck:foot":Vector2(25,522), "neck:top":Vector2(207,42),
+		"neck:foot":Vector2(45,480), "neck:top":Vector2(207,42),
 		"upper:hinge":Vector2(164,395), "lower:hinge":Vector2(40,43)
 	}.get(kind+":"+key, art(kind).get_size()*0.5)
 
@@ -43,61 +101,81 @@ func build(extent: Vector2, dual := true) -> void:
 	skeleton.name = "DoubleChomperSkeleton"
 	add_child(skeleton)
 	root_bone = _bone(skeleton, "SharedRoot", Vector2.ZERO, 10.0)
-	# Split at the midrib. Both leaf fans share the whole vertical seam,
-	# so the tips can spring independently without opening a crack.
-	var blade := art("root")
-	var half := blade.get_width() * 0.5
-	for i in 2:
-		var fan := _bone(root_bone,"LeftLeaves" if i == 0 else "RightLeaves",Vector2.ZERO,29.5)
-		leaves.append(fan)
-		var region := AtlasTexture.new()
-		region.atlas = blade
-		region.region = Rect2(half*i,0,half,blade.get_height())
-		region.filter_clip = true
-		var leaf := _part(fan,"root",anchor("root","foot")-region.region.position,59.0/blade.get_width())
-		leaf.texture = region
-		leaf.z_index = 3
+	_cache_leaves()
+	for i in 3: _leaf(i)
 	for i in (2 if dual else 1):
 		var facing := 1.0 if i==0 else -1.0
 		var side := "Front" if i==0 else "Rear"
-		var length := 37.0 if dual else 34.0
-		var neck := _bone(root_bone, side+"Neck", Vector2(5.0*facing if dual else -17.0,-9.0), length)
-		# Preserve one painted neck per head, reflected at its own rooted pivot.
-		var neck_delta := anchor("neck","top") - anchor("neck","foot")
-		neck.set_bone_angle(neck_delta.angle())
+		# Fit the stem from the heart to the original jaw socket. Turn only
+		# its paint, so the bite and the head keep their own orientation.
+		var foot := leaves[0].position + Vector2(0.75 * facing if dual else 0.0, 0.0)
+		var socket := (Vector2(21,-51) if i == 0 else Vector2(19,-46)) if dual else Vector2(-5,-41)
+		var reach := socket - Vector2(foot.x * facing, foot.y)
+		var neck := _bone(root_bone, side+"Neck", foot, reach.length())
+		# The two inner bends need clearance when the heads sway inward.
+		var proportion := Vector2(0.80 if dual else 1.0, 1.0)
+		var neck_delta := (anchor("neck","top") - anchor("neck","foot")) * proportion
+		neck.set_bone_angle(reach.angle())
 		neck.scale = Vector2(facing, 1.0)
 		neck.rest = neck.transform
-		var neck_fit := length / maxf(neck_delta.length(), 1.0)
-		var neck_paint := _part(neck,"neck",anchor("neck","foot"),neck_fit)
+		var neck_fit := reach.length() / neck_delta.length()
+		# End the tapered tail inside the rosette, with a few pixels of
+		# overlap below the pivot. Its thin free tip would poke out below.
+		var base := anchor("neck","foot")
+		var neck_paint := _part(neck,"neck",base,neck_fit)
+		var visible_neck := AtlasTexture.new()
+		visible_neck.atlas = art("neck")
+		visible_neck.region = Rect2(0, 0, art("neck").get_width(), base.y + 5)
+		visible_neck.filter_clip = true
+		neck_paint.texture = visible_neck
+		neck_paint.scale = proportion * neck_fit
+		neck_paint.rotation = neck_delta.angle_to(reach)
 		var extended := _long_stem(neck)
-		var hinge := _bone(neck,side+"Head",neck_delta * neck_fit, 22.0)
+		var hinge := _bone(neck,side+"Head",reach, 22.0)
 		var upper := _bone(hinge,side+"UpperJaw",Vector2.ZERO, 23.0)
 		var lower := _bone(hinge,side+"LowerJaw",Vector2.ZERO, 24.0)
-		var head_fit := 59.0 / maxf(float(art("upper").get_width()),1.0)
-		if dual: head_fit *= MintPlantCombatArt.PAIR_SCALE
-		var lining := _mouth_lining(hinge, head_fit)
-		_part(lower,"lower",anchor("lower","hinge"),head_fit)
-		_part(upper,"upper",anchor("upper","hinge"),head_fit)
-		var meal := Sprite2D.new()
-		meal.name = "Mouthful"
-		meal.centered = false
-		meal.offset = -Vector2(22,72)
-		meal.scale = Vector2.ONE * (59.0 / 75.0) * (MintPlantCombatArt.PAIR_SCALE if dual else 1.0)
-		meal.z_index = 2
-		meal.hide()
-		hinge.add_child(meal)
+		var head_fit := (45.0 if dual else 59.0) / art("upper").get_width()
+		# The paired jaws already include the tongue up to the back of
+		# the throat. Only fill the narrow gap exposed when they rotate.
+		var lining := _mouth_lining(hinge, head_fit, dual)
+		var chin := _part(lower,"lower",anchor("lower","hinge"),head_fit)
+		var crown := _part(upper,"upper",anchor("upper","hinge"),head_fit)
+		if dual:
+			var jaws := MintPlantCombatArt.pair_jaws()
+			crown.texture = jaws[0]
+			chin.texture = jaws[1]
+			for part in [crown, chin]:
+				part.offset = -MintPlantCombatArt.OPEN_HINGE
+				part.scale = Vector2.ONE * head_fit * MintPlantCombatArt.OPEN_FIT
+			crown.rotation = PAIR_UPPER
+			chin.rotation = PAIR_LOWER
 		lower.z_index = 1
 		upper.z_index = 2
-		heads.append({"meal":meal,"lining":lining,"neck":neck,"head":hinge,"upper":upper,"lower":lower,"facing":facing,"foot":neck.position,
-			"rest_head":hinge.position,"neck_paint":neck_paint,"extended":extended,"mouth_tip":head_fit*365.0})
-	# The skin is attached as distinct rigid sprite sections, not one composite.
+		heads.append({"lining":lining,"neck":neck,"head":hinge,"upper":upper,"lower":lower,"facing":facing,"foot":neck.position,
+			"rest_head":hinge.position,"neck_paint":neck_paint,"extended":extended,"mouth_tip":head_fit*365.0,
+			"crown":crown,"fit":head_fit,"open_texture":crown.texture,
+			"open_offset":crown.offset,"open_transform":crown.transform})
+	# Same canvas depth as the neck, after both stems but before the shell.
+	_leaf(3)
+	_leaf(4)
 
 # The two jaw paintings stop at the teeth. Sample only the dark throat
 # and tongue of the original portrait, behind both tooth rows.
-func _mouth_lining(hinge: Bone2D, fit: float) -> Polygon2D:
+func _mouth_lining(hinge: Bone2D, fit: float, dual: bool) -> Polygon2D:
 	var lining := Polygon2D.new()
 	lining.name = "MouthLining"
-	lining.texture = preload("res://assets/portraits_v2/plants/chomper.png")
+	lining.texture = MintPlantCombatArt.OPEN_PORTRAIT
+	hinge.add_child(lining)
+	if dual:
+		lining.uv = PackedVector2Array([
+			Vector2(182,203), Vector2(213,179), Vector2(236,195), Vector2(244,165),
+			Vector2(275,180), Vector2(315,170), Vector2(319,227), Vector2(261,218), Vector2(196,215)])
+		var patch := lining.uv
+		for i in patch.size():
+			patch[i] -= MintPlantCombatArt.OPEN_HINGE
+		lining.polygon = patch
+		lining.scale = Vector2.ONE * fit * MintPlantCombatArt.OPEN_FIT
+		return lining
 	lining.uv = PackedVector2Array([
 		Vector2(197,201), Vector2(214,183), Vector2(235,195), Vector2(245,163),
 		Vector2(274,182), Vector2(285,150), Vector2(306,167), Vector2(302,179),
@@ -111,7 +189,6 @@ func _mouth_lining(hinge: Bone2D, fit: float) -> Polygon2D:
 		Vector2(286,135), Vector2(240,134), Vector2(188,140), Vector2(151,129),
 		Vector2(87,113), Vector2(42,67)])
 	lining.scale = Vector2.ONE * fit
-	hinge.add_child(lining)
 	return lining
 
 # A long neck is a continuous curved stem between the actual grounded neck
@@ -123,7 +200,7 @@ func _long_stem(parent: Node2D) -> Array[Line2D]:
 		var line := Line2D.new()
 		line.width = width
 		line.joint_mode = Line2D.LINE_JOINT_ROUND
-		line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		line.begin_cap_mode = Line2D.LINE_CAP_NONE
 		line.end_cap_mode = Line2D.LINE_CAP_ROUND
 		line.antialiased = true
 		var taper := Curve.new()
@@ -213,11 +290,15 @@ func update_pose(plant: MintPlant, now: float, swallow_time: float, surface: Mat
 	var hurt := 0.133 * MintPeaMotion.impact(since, {"settle":310.0})
 	var last_snap := maxf(plant.front_chomp_bite_at,plant.rear_chomp_bite_at)
 	var release := MintPeaMotion.impact(now-last_snap-90.0,{"settle":305.0}) if last_snap >= 0.0 else 0.0
-	for i in 2:
-		var side := -1.0 if i == 0 else 1.0
-		var phase := now + plant.cell.x*100.0 + plant.cell.y*74.0 - i*92.0
+	var leaf_clock := now + plant.cell.x*100.0 + plant.cell.y*74.0
+	leaves[0].rotation = 0.027 * sin(leaf_clock * 0.004) + 0.038 * (release - hurt)
+	for i in range(1, leaves.size()):
+		var side := -1.0 if i % 2 == 1 else 1.0
+		var phase := leaf_clock - 92.0 * (i - 1)
 		var lift := 0.046*sin(phase*0.004) + _gesture(phase, side).z + 0.16*release - hurt
-		leaves[i].transform = Transform2D(Vector2(1.0,-side*lift), Vector2.DOWN, Vector2.ZERO)
+		if i <= 2: lift *= 0.86
+		# Flex the tips around the common midrib without splitting its seam.
+		leaves[i].transform = Transform2D(Vector2(1.0,-side*lift), Vector2.DOWN, leaves[i].rest.origin)
 	for i in heads.size():
 		var rear := i == 1
 		var h: Dictionary = heads[i]
@@ -273,35 +354,31 @@ func update_pose(plant: MintPlant, now: float, swallow_time: float, surface: Mat
 		lower.rotation = lerpf(-0.69, -0.04, opening)
 		if not sweep.is_empty():
 			_sweep_pose(h, plant, sweep, now, proj_scale_x, hurt, drive)
-		# Let each full jaw settle on its own hinge, then lift before reopening.
+		# The outward sweep can already have a victim while the jaw is still wide.
 		var full := state == "digesting" or state == "swallowing"
-		var closed_for := age - (155.0 if sweep.is_empty() else MintPlantActions.CHOMP_EXTEND_MS)
-		if full:
-			var settled := smoothstep(-22.0, 145.0, closed_for) * (1.0 - smoothstep(0.0, 0.62, swallow))
-			head.rotation += 0.06 * settled
-			lower.rotation -= 0.17 * settled
+		var closed_for := age - (155.0 if sweep.is_empty() else MintPlantActions.CHOMP_EXTEND_MS + 45.0)
+		var closed := full and closed_for >= 0.0 and swallow < 0.52
+		var sleeve := closed and (rear or not plant.front_ate_plant) and swallow < 0.33
+		_set_crown(h, closed, sleeve)
+		if closed:
+			head.rotation += 0.08 * sin(clock * 0.006) * smoothstep(0.0, 145.0, closed_for)
 		# Follow the final jaw angles (including an extended bite), not the
 		# attack timer: one jaw can swallow while its partner is still open.
 		var lining: Polygon2D = h.lining
 		var gap := lower.rotation - upper.rotation + 0.72
-		var meal: Sprite2D = h.meal
-		meal.visible = full and closed_for >= 0.0 and swallow < 0.67
-		if meal.visible:
-			# The wrist disappears first. Keep the closed, empty mouth
-			# through the gulp, then let the jointed jaws open again.
-			var plant_meal := (not rear and plant.front_ate_plant) or swallow >= 0.30
-			var label := &"PlantMeal" if plant_meal else &"Mouthful"
-			if meal.name != label: meal.name = label
-			var elapsed := closed_for if is_finite(closed_for) else clock
-			_paint_chew(meal, not plant_meal, elapsed if swallow < 0.30 else 0.0, heads.size()==2)
-			if meal.material != surface: meal.material = surface
-		upper.visible = not meal.visible
-		lower.visible = not meal.visible
-		lining.visible = gap > 0.02 and not meal.visible
+		lining.visible = not closed and gap > 0.02
 		if lining.visible:
 			if lining.material != surface: lining.material = surface
-			lining.rotation = (lower.rotation + upper.rotation) * 0.5 - 0.19
-			lining.scale.y = lining.scale.x * gap * 1.46
+			if heads.size() == 2:
+				var top := upper.rotation + PAIR_UPPER
+				var bottom := lower.rotation + PAIR_LOWER
+				lining.rotation = (top + bottom) * 0.5
+				lining.scale.y = lining.scale.x * maxf(0.01, 1.1 + 3.1 * (bottom - top))
+			else:
+				lining.rotation = (lower.rotation + upper.rotation) * 0.5 - 0.19
+				lining.scale.y = lining.scale.x * gap * 1.46
+		MintPlantCombatArt.mouthful(head, sleeve, h.fit * MintPlantCombatArt.FULL_FIT,
+			clock, closed_for, swallow, surface)
 		# Blend the painted S-curve into the moving neck at both ends.
 		# The extended stem always terminates at the same head hinge.
 		var stretch := smoothstep(0.0,15.0,head.position.x - h.rest_head.x)
@@ -311,52 +388,24 @@ func update_pose(plant: MintPlant, now: float, swallow_time: float, surface: Mat
 			line.modulate.a = stretch
 			line.visible = stretch > 0.0
 
-# Paint from the approved current PVZ Mint portraits; crop only the head.
-static var hd_supper := {}
-static func _head_pose(handed: bool) -> Dictionary:
-	if hd_supper.has(handed): return hd_supper[handed]
-	var src: Texture2D = preload("res://assets/portraits_v2/plants/chomper_full.png") if handed else preload("res://assets/combat/chomper_digest_full.png")
-	var im := src.get_image()
-	im.convert(Image.FORMAT_RGBA8)
-	var rect := Rect2i(70,10,442,306) if handed else Rect2i(305,58,725,715)
-	var seam := 220 if handed else 526
-	var edge_pad := 4 if handed else 10
-	var cut := im.get_region(rect)
-	# Retain the painted head outline, but not the original separate neck.
-	for y in range(seam, rect.end.y):
-		var first := -1
-		for x in range(rect.position.x, rect.position.x + int(rect.size.x * 0.76)):
-			var c := im.get_pixel(x,y)
-			if c.a > 0.12 and c.r > c.g*1.12 and c.b > c.g*1.12 and c.b > 0.11:
-				first=x
-				break
-		if first > 0:
-			var w := clampi(first-rect.position.x-edge_pad,0,rect.size.x)
-			if w>0: cut.fill_rect(Rect2i(0,y-rect.position.y,w,1),Color.TRANSPARENT)
-		else:
-			cut.fill_rect(Rect2i(0,y-rect.position.y,rect.size.x,1),Color.TRANSPARENT)
-	var tex:=ImageTexture.create_from_image(cut)
-	var atlas:=AtlasTexture.new()
-	atlas.atlas=tex
-	atlas.region=Rect2(Vector2.ZERO,Vector2(rect.size))
-	atlas.filter_clip=true
-	var pivot := Vector2(177,229) if handed else Vector2(502,558)
-	var data := {"texture":atlas,"pivot":pivot-Vector2(rect.position),"fit":59.0/(345.0 if handed else 700.0)}
-	hd_supper[handed]=data
-	return data
-
-# Preserve original six-exposure timing (5x180ms + 90ms return).
-func _paint_chew(meal:Sprite2D, handed:bool, elapsed:float, dual:bool) -> void:
-	var data := _head_pose(handed)
-	var phase := int(fposmod(elapsed,990.0) / 180.0)
-	var squish := [Vector2(1.00,1.00),Vector2(1.015,0.975),Vector2(1.035,0.960),Vector2(0.995,1.025),Vector2(0.985,1.020),Vector2(0.995,1.005)]
-	var tilt := [0.0,0.014,0.026,0.0,-0.019,-0.009]
-	var scale_fit:float=data.fit*(MintPlantCombatArt.PAIR_SCALE if dual else 1.0)
-	meal.texture=data.texture
-	meal.offset=-data.pivot
-	meal.scale=Vector2.ONE*scale_fit*squish[phase]
-	meal.rotation=tilt[phase]
-
+# Swap only the skin on the existing joint. A whole portrait here would
+# also replace the shared roots, or reset the other head mid-bite.
+func _set_crown(h: Dictionary, closed: bool, sleeve: bool) -> void:
+	var crown: Sprite2D = h.crown
+	var texture: Texture2D = MintPlantCombatArt.full_head(sleeve) if closed else h.open_texture
+	if crown.texture == texture: return
+	h.lower.visible = not closed
+	crown.texture = texture
+	crown.rotation = 0.0
+	if sleeve:
+		crown.offset = -MintPlantCombatArt.FULL_HINGE
+		crown.scale = Vector2.ONE * h.fit * MintPlantCombatArt.FULL_FIT
+	elif closed:
+		crown.offset = -Vector2(440, 535)
+		crown.scale = Vector2.ONE * h.fit * (552.0 / 856.0)
+	else:
+		crown.offset = h.open_offset
+		crown.transform = h.open_transform
 
 func _sweep_pose(h: Dictionary, plant: MintPlant, sweep: Dictionary, now: float, proj_scale_x: float, hurt: float, drive: float) -> void:
 	var elapsed := now - float(sweep.start)

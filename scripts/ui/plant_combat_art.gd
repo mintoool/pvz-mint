@@ -1,12 +1,8 @@
 extends RefCounted
 class_name MintPlantCombatArt
 
-# Two mirrored single heads, two articulated stems, one grounded leaf cluster.
-const PAIR_LEAVES := preload("res://assets/combat/double_chomper_root.png")
-const PAIR_NECK := preload("res://assets/combat/double_chomper_neck.png")
-const PAIR_ROOT_WIDTH := 61.0
-const PAIR_SCALE := 0.8
-const PAIR_SPACING := 0.90 # centre separation in scaled portrait widths
+const OPEN_PORTRAIT := preload("res://assets/portraits_v2/plants/chomper.png")
+const FULL_PORTRAIT := preload("res://assets/portraits_v2/plants/chomper_full.png")
 const CHOMPER := preload("res://assets/combat/chomper_motion.png")
 const CHOMPER_DIGEST := preload("res://assets/combat/chomper_supper.png")
 const CHOMPER_CLOSE := preload("res://assets/combat/chomper_jaw_inbetween.png")
@@ -16,10 +12,12 @@ const THORN_WEAR_PATHS := ["res://assets/portraits_v2/plants/wallnut_thorn_wear_
 const PUMPKIN := preload("res://assets/combat/pumpkin_shells.png")
 const SUNFLOWER := preload("res://assets/combat/sunflower_bloom_poses.png")
 const TWIN_SUNFLOWER := preload("res://assets/combat/twin_sunflower_bloom_poses.png")
+const PLANT_MEAL := 5
 const CHOMP := [Rect2(55, 8, 480, 539), Rect2(675, 81, 526, 466),
-	Rect2(118, 16, 964, 1152), Rect2(675, 599, 490, 601), Rect2(207, 65, 826, 1061)]
-const ROOTS := [Vector2(194, 531), Vector2(207, 458), Vector2(411, 1126), Vector2(203, 592), Vector2(374, 1039)]
-const DIGEST_ART_SCALE := 532.0 / 1126.0
+	Rect2(33, 8, 471, 466), Rect2(675, 599, 490, 601), Rect2(207, 65, 826, 1061),
+	Rect2(118, 16, 964, 1152)]
+const ROOTS := [Vector2(194, 531), Vector2(207, 458), Vector2(168, 438),
+	Vector2(203, 592), Vector2(374, 1039), Vector2(411, 1126)]
 const CLOSE_ART_SCALE := 538.0 / 1039.0
 const WALNUT_STAGES := [Rect2(34, 2, 650, 710), Rect2(758, 2, 650, 710), Rect2(1483, 2, 650, 710)]
 const SHELL := [Rect2(11, 175, 703, 392), Rect2(735, 175, 703, 392), Rect2(1459, 175, 703, 392)]
@@ -33,17 +31,8 @@ const TWIN_CELS := [
 	[Rect2(733, 19, 698, 653), Vector2(1066, 665)],
 	[Rect2(1479, 148, 662, 525), Vector2(1803, 666)],
 ]
-# Lower cheek contours for idle, then CHOMP order, in a 310-wide reference.
-# Keep the original canvas so the jaw, wrist and animation pivots don't move.
-const CHEEKS := [
-	[Vector2(61,166), Vector2(69,188), Vector2(84,210), Vector2(113,235), Vector2(154,258), Vector2(183,263)],
-	[Vector2(82,145), Vector2(90,175), Vector2(104,201), Vector2(139,230), Vector2(191,248)],
-	[Vector2(78,112), Vector2(86,135), Vector2(107,153), Vector2(148,169)],
-	[Vector2(58,165), Vector2(70,191), Vector2(90,218), Vector2(130,249)],
-	[Vector2(97,156), Vector2(109,174), Vector2(128,189), Vector2(149,197), Vector2(170,200)],
-	[Vector2(75,160), Vector2(87,185), Vector2(107,206), Vector2(138,222)]
-]
-static var pair_heads := {}
+static var full_heads := {}
+static var open_jaws: Array[Texture2D] = []
 static var chomp_frames: Array[AtlasTexture] = []
 static var walnut_frames: Array[AtlasTexture] = []
 static var thorn_frames: Array[AtlasTexture] = []
@@ -154,27 +143,90 @@ static func chew_frame(plant_meal: bool, elapsed: float) -> AtlasTexture:
 	var phase := int(fposmod(elapsed,990.0) / 180.0)
 	return chew_frames[source][[0,1,2,3,2,1][phase] if plant_meal else phase]
 
-static func pair_head(source: Texture2D) -> Texture2D:
-	if pair_heads.has(source): return pair_heads[source]
-	var image: Image = source.get_image().duplicate()
+# Keep the original sleeve, lips and teeth together. Only the hand beyond
+# the cuff moves, so it can tuck back in without pulling the jaw apart.
+const CUFF := Vector2(420, 215)
+const FULL_HINGE := Vector2(177, 222)
+const FULL_FIT := 552.0 / 343.0
+
+static func mouthful(jaw: Node2D, active: bool, fit: float, clock: float,
+		closed_for: float, gulp: float, surface: Material) -> void:
+	var meal := jaw.get_node_or_null("Mouthful") as Sprite2D
+	if not active:
+		if meal: meal.hide()
+		return
+	if not meal:
+		meal = Sprite2D.new()
+		meal.name = "Mouthful"
+		meal.texture = _crop(FULL_PORTRAIT, Rect2(420, 176, 82, 110))
+		meal.centered = false
+		meal.offset = Vector2(0, -39)
+		jaw.add_child(meal)
+	var tug := sin(clampf(fposmod(clock, 1110.0) / 340.0, 0.0, 1.0) * TAU)
+	var draw_in := 1.0 - smoothstep(0.0, 116.0, closed_for) + smoothstep(0.04, 0.33, gulp)
+	meal.visible = true
+	if meal.material != surface: meal.material = surface
+	meal.position = (CUFF - FULL_HINGE - Vector2(2.0 * tug + 8.0 * draw_in, 2.0 * draw_in)) * fit
+	meal.rotation = 0.10 * tug - 0.16 * draw_in
+	meal.scale = Vector2(1.0 - 0.63 * draw_in, 1.0 - 0.23 * draw_in) * fit
+
+# Mask only the stem behind each painted cheek, in its own source pixels.
+# All rigs share these two cutouts, including the mirrored rear mouth.
+static func full_head(sleeve: bool) -> Texture2D:
+	if full_heads.has(sleeve): return full_heads[sleeve]
+	var source := FULL_PORTRAIT if sleeve else CHOMPER_DIGEST
+	var bounds := Vector2i(427, 320) if sleeve else Vector2i(1084, 795)
+	var contour := [Vector2(111,222), Vector2(118,244), Vector2(132,264),
+		Vector2(157,286), Vector2(190,304), Vector2(211,320)] if sleeve else [
+		Vector2(313,540), Vector2(329,590), Vector2(360,642),
+		Vector2(414,697), Vector2(514,759), Vector2(576,795)]
+	var image := source.get_image().get_region(Rect2i(Vector2i.ZERO, bounds))
+	_trim_stem(image, contour)
+	image.fix_alpha_edges()
+	full_heads[sleeve] = ImageTexture.create_from_image(image)
+	return full_heads[sleeve]
+
+# Open jaws use the same ink as the pair portrait. Overlap the back of the
+# cheek at the pivot to keep the seam covered as the lower jaw swings.
+const OPEN_HINGE := Vector2(180, 204)
+const OPEN_FIT := 552.0 / 345.0
+const UPPER_EDGE := [Vector2(100, 246), Vector2(140, 257), Vector2(165, 237),
+	Vector2(180, 207), Vector2(197, 204), Vector2(213, 193), Vector2(236, 199),
+	Vector2(245, 181), Vector2(275, 187), Vector2(312, 191), Vector2(422, 191)]
+
+static func pair_jaws() -> Array[Texture2D]:
+	if open_jaws.is_empty():
+		var top := OPEN_PORTRAIT.get_image().get_region(Rect2i(0, 0, 422, 328))
+		_trim_stem(top, [Vector2(109,215), Vector2(118,242), Vector2(135,264),
+			Vector2(160,287), Vector2(200,310), Vector2(222,328)])
+		var bottom := top.duplicate() as Image
+		bottom.fill_rect(Rect2i(0, 0, 422, 197), Color.TRANSPARENT)
+		# Follow the tooth tips so the upper skin never cuts across the
+		# lower fangs when the mouth is nearly closed.
+		for i in range(1, UPPER_EDGE.size()):
+			var a: Vector2 = UPPER_EDGE[i - 1]
+			var b: Vector2 = UPPER_EDGE[i]
+			for x in range(int(a.x), int(b.x)):
+				var y := roundi(remap(x, a.x, b.x, a.y, b.y))
+				top.fill_rect(Rect2i(x, y, 1, top.get_height() - y), Color.TRANSPARENT)
+		top.fix_alpha_edges()
+		bottom.fix_alpha_edges()
+		open_jaws.append(ImageTexture.create_from_image(top))
+		open_jaws.append(ImageTexture.create_from_image(bottom))
+	return open_jaws
+
+static func _trim_stem(image: Image, contour: Array) -> void:
 	image.convert(Image.FORMAT_RGBA8)
-	var scale := image.get_width() / 310.0
-	var contour: Array = CHEEKS[chomp_frames.find(source) + 1]
-	var start: Vector2 = contour[0] * scale
 	for i in range(1, contour.size()):
-		var end: Vector2 = contour[i] * scale
-		for y in range(roundi(start.y), roundi(end.y)):
-			var edge := remap(y, start.y, end.y, start.x, end.x)
-			image.fill_rect(Rect2i(0, y, roundi(edge), 1), Color(0, 0, 0, 0))
-		start = end
-	var bottom := roundi(start.y)
-	image.fill_rect(Rect2i(0, bottom, image.get_width(), image.get_height() - bottom), Color(0, 0, 0, 0))
-	pair_heads[source] = ImageTexture.create_from_image(image)
-	return pair_heads[source]
+		var a: Vector2 = contour[i - 1]
+		var b: Vector2 = contour[i]
+		for y in range(int(a.y), int(b.y)):
+			var edge := remap(y, a.y, b.y, a.x, b.x)
+			image.fill_rect(Rect2i(0, y, roundi(edge), 1), Color.TRANSPARENT)
 
 static func chomp_pose(index: int) -> AtlasTexture:
 	if chomp_frames.is_empty():
-		var sheets := [CHOMPER, CHOMPER, CHOMPER_DIGEST, CHOMPER, CHOMPER_CLOSE]
+		var sheets := [CHOMPER, CHOMPER, FULL_PORTRAIT, CHOMPER, CHOMPER_CLOSE, CHOMPER_DIGEST]
 		for i in CHOMP.size(): chomp_frames.append(_crop(sheets[i], CHOMP[i]))
 	return chomp_frames[index]
 
